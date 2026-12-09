@@ -1,0 +1,10 @@
+# 執行資料：攝影機設定含 RTSP 帳密明文、基準檔很大、告警截圖是現場畫面
+data/
+
+__pycache__/
+*.py[cod]
+*.npz
+.venv/
+venv/
+.vscode/
+.idea/

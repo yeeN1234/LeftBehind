@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeftBehind 場域雜物偵測</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #fff; --line: #e1e4e8; --text: #1f2328; --muted: #656d76;
+    --accent: #0b7a8c; --accent-soft: #e3f2f4; --ok: #1a7f37; --warn: #bf8700; --bad: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  @media (max-width: 1100px) {
+    .layout { grid-template-columns: 1fr; height: auto; }
+    .panel { max-height: none; }
+    .settings { grid-template-columns: repeat(2, 1fr); }
+  }
+  body { margin: 0; font: 14px/1.5 "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .layout { display: grid; grid-template-columns: 250px 1fr 330px; gap: 14px; padding: 14px; height: calc(100vh - 49px); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
+  .panel h2 { font-size: 14px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; color: var(--text); }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #096a7a; color: #fff; }
+  button.danger:hover:not(:disabled) { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: .45; cursor: default; }
+  input, select { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; width: 100%; }
+  .cam { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .cam:hover { background: #f8f9fa; }
+  .cam.sel { background: var(--accent-soft); }
+  .cam .name { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .cam .meta { color: var(--muted); font-size: 12px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; background: #b0b7be; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: #eef0f2; color: var(--muted); }
+  .badge.bad { background: #ffebe9; color: var(--bad); } .badge.warn { background: #fff8c5; color: #7d4e00; } .badge.ok { background: #dafbe1; color: var(--ok); }
+  .main { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .toolbar .title { font-size: 16px; font-weight: 600; margin-right: auto; }
+  .stage { position: relative; background: #111; border-radius: 6px; min-height: 240px; display: flex; align-items: center; justify-content: center; }
+  .stage img, .stage canvas { max-width: 100%; max-height: calc(100vh - 290px); display: block; }
+  .stage canvas { cursor: crosshair; }
+  .stage .empty { color: #aaa; padding: 40px; text-align: center; }
+  .status { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 13px; }
+  .status b { color: var(--text); font-weight: 600; }
+  .notice { padding: 10px 12px; border-radius: 6px; background: #fff8c5; border: 1px solid #eed888; }
+  .notice.err { background: #ffebe9; border-color: #ffcecb; }
+  .notice.info { background: var(--accent-soft); border-color: #b7dde3; }
+  .steps { margin: 4px 0 0; padding-left: 20px; } .steps li.done { color: var(--muted); text-decoration: line-through; }
+  .settings { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 14px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+  .settings label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+  .settings label.wide { grid-column: span 2; }
+  .settings label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 13px; }
+  .settings label.check input { width: auto; }
+  .settings .hint { font-size: 11px; color: var(--muted); }
+  .ev { display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .ev:hover { background: #f8f9fa; }
+  .ev img { width: 110px; height: 62px; object-fit: cover; border-radius: 4px; background: #ddd; }
+  .ev .t { font-size: 12px; color: var(--muted); }
+  .muted { color: var(--muted); }
+  dialog { border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(520px, 92vw); }
+  dialog form { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  dialog h3 { margin: 0; }
+  dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
+  dialog.viewer { width: min(1100px, 96vw); }
+  dialog.viewer img { width: 100%; display: block; }
+  dialog.viewer .cap { padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; border: 2px solid; }
+  .legend .l-roi::before { border-color: #ffd400; } .legend .l-alert::before { border-color: #e00; }
+  .legend .l-pend::before { border-color: #ffa500; } .legend .l-mov::before { border-color: #0080ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LeftBehind 場域雜物偵測</h1><span class="badge" id="ver"></span>
+  <span class="sub">只用正常畫面當基準，範圍內多出來、而且停留夠久的東西就會告警</span>
+</header>
+
+<div class="layout">
+  <section class="panel">
+    <h2>攝影機 <button id="btnAdd" class="primary">＋ 新增</button></h2>
+    <div id="camList"></div>
+  </section>
+
+  <section class="panel main" id="main">
+    <div class="empty muted" style="padding:40px;text-align:center">左側新增一支攝影機開始。</div>
+  </section>
+
+  <section class="panel">
+    <h2><span>告警紀錄</span><label style="font-weight:normal;font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" id="evOnlySel" style="width:auto">只看這支</label></h2>
+    <div id="evList"></div>
+  </section>
+</div>
+
+<dialog id="dlgAdd">
+  <form method="dialog" id="formAdd">
+    <h3>新增攝影機</h3>
+    <label>名稱<input name="name" placeholder="例如：一樓走道"></label>
+    <label>RTSP 網址<input name="url" required placeholder="rtsp://帳號:密碼@192.168.x.x:554/Streaming/Channels/101"></label>
+    <div class="muted" style="font-size:12px">網址會存在本機 data/cameras.json；介面上顯示時密碼會遮掉。</div>
+    <div class="row"><button type="button" onclick="dlgAdd.close()">取消</button><button class="primary">新增</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgView" class="viewer">
+  <img id="viewImg" alt="">
+  <div class="cap"><span id="viewCap"></span><button onclick="dlgView.close()">關閉</button></div>
+</dialog>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const api = async (path, opt = {}) => {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opt,
+    body: opt.body ? JSON.stringify(opt.body) : undefined });
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+  return r.json();
+};
+const fmt = ts => ts ? new Date(ts * 1000).toLocaleString("zh-TW", { hour12: false }) : "";
+const dur = s => s < 60 ? `${Math.round(s)} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒` : `${(s / 3600).toFixed(1)} 小時`;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+let cams = [], sel = localStorage.getItem("sel") || null, showOverlay = true, editing = null, settingsOpen = false;
+
+function camStatus(c) {
+  if (!c.connected) return ["bad", "未連線"];
+  if (c.job) return ["warn", "建立基準中"];
+  if (c.alerts) return ["bad", `告警 ${c.alerts}`];
+  if (c.needs) return ["warn", "待設定"];
+  if (!c.enabled) return ["", "已暫停"];
+  if (c.pending) return ["warn", `觀察中 ${c.pending}`];
+  return ["ok", "偵測中"];
+}
+
+function renderList() {
+  $("#camList").innerHTML = cams.map(c => {
+    const [cls, txt] = camStatus(c);
+    return `<div class="cam ${c.id === sel ? "sel" : ""}" data-id="${c.id}">
+      <div class="name"><span class="dot ${cls}"></span>${esc(c.name)}</div>
+      <div class="meta"><span class="badge ${cls}">${txt}</span> ${c.detecting ? `分數 ${c.peak.toFixed(2)}` : ""}</div></div>`;
+  }).join("") || `<div class="muted" style="padding:12px">還沒有攝影機。</div>`;
+  document.querySelectorAll(".cam").forEach(el => el.onclick = () => select(el.dataset.id));
+}
+
+function select(id) {
+  if (editing) return;
+  sel = id; localStorage.setItem("sel", id); settingsOpen = false;
+  renderList(); renderMain(true); loadEvents();
+}
+
+const cur = () => cams.find(c => c.id === sel);
+
+function renderMain(full) {
+  const c = cur();
+  const main = $("#main");
+  if (!c) { main.innerHTML = `<div class="muted" style="padding:40px;text-align:center">${cams.length ? "左側選一支攝影機。" : "左側按「＋ 新增」加入第一支攝影機。"}</div>`; return; }
+  if (full || !$("#stage")) {
+    main.innerHTML = `
+      <div class="toolbar">
+        <span class="title" id="camTitle"></span>
+        <button id="btnView"></button>
+        <button id="btnRoi">編輯範圍</button>
+        <button id="btnBase">重建基準</button>
+        <button id="btnAppend" title="把目前畫面加進基準：現場擺設改變、或換了時段（晚上、關燈）時使用">目前畫面設為正常</button>
+        <button id="btnPause"></button>
+        <button id="btnSet">設定</button>
+        <button id="btnDel" class="danger">刪除</button>
+      </div>
+      <div id="notices"></div>
+      <div class="stage" id="stage"><img id="live" alt=""></div>
+      <div class="toolbar" id="roiBar" hidden>
+        <span class="muted" style="margin-right:auto">在畫面上點擊加點、右鍵刪最後一點；圈出地面上「不該放東西」的區域。</span>
+        <button id="roiClear">清除</button><button id="roiCancel">取消</button><button id="roiSave" class="primary">儲存範圍</button>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="legend"><span class="l-roi">偵測範圍</span><span class="l-pend">觀察中（停留未滿）</span><span class="l-alert">告警</span><span class="l-mov">人車（排除）</span></div>
+      <div id="settings"></div>`;
+    $("#btnView").onclick = () => { showOverlay = !showOverlay; renderMain(); refreshImg(); };
+    $("#btnRoi").onclick = startRoi;
+    $("#btnBase").onclick = () => baseline("reset");
+    $("#btnAppend").onclick = () => baseline("append");
+    $("#btnPause").onclick = () => patch({ enabled: !cur().enabled });
+    $("#btnSet").onclick = () => { settingsOpen = !settingsOpen; renderSettings(); };
+    $("#btnDel").onclick = delCam;
+    $("#roiClear").onclick = () => { editing.pts = []; drawRoi(); };
+    $("#roiCancel").onclick = stopRoi;
+    $("#roiSave").onclick = saveRoi;
+    $("#live").onload = () => { imgBusy = false; };
+    $("#live").onerror = () => { imgBusy = false; };
+    renderSettings();
+    refreshImg();
+  }
+  const [cls, txt] = camStatus(c);
+  $("#camTitle").innerHTML = `${esc(c.name)} <span class="badge ${cls}">${txt}</span>`;
+  $("#btnView").textContent = showOverlay ? "看原始畫面" : "看熱圖";
+  $("#btnView").disabled = !c.detecting;
+  $("#btnPause").textContent = c.enabled ? "暫停偵測" : "恢復偵測";
+  for (const b of ["btnBase", "btnAppend"]) $("#" + b).disabled = !!c.job || !c.connected;
+  $("#btnAppend").disabled ||= !c.bank_frames;
+
+  const notes = [];
+  if (!c.connected) notes.push(`<div class="notice err">串流沒有畫面：${esc(c.stream_error || "連線中…")}</div>`);
+  if (c.error) notes.push(`<div class="notice err">${esc(c.error)}</div>`);
+  if (c.job) notes.push(`<div class="notice info">${esc(c.job.message)}：${c.job.done}/${c.job.total} 張${c.job.skipped ? `（略過 ${c.job.skipped} 張有人車的畫面）` : ""}。請保持範圍內淨空。</div>`);
+  else if (c.needs || !c.roi) {
+    notes.push(`<div class="notice">還差這幾步就能開始偵測：<ol class="steps">
+      <li class="${c.roi ? "done" : ""}">按「編輯範圍」圈出地面上不該放東西的區域（不圈就是整個畫面）。</li>
+      <li class="${c.needs ? "" : "done"}">確認範圍內現在是乾淨的，按「重建基準」（約 20 秒）。${c.needs && c.bank_frames ? `<br><b>${esc(c.needs)}</b>` : ""}</li></ol></div>`);
+  }
+  $("#notices").innerHTML = notes.join("");
+
+  const roiTxt = c.roi ? `${c.roi.length} 點` : "整個畫面";
+  $("#status").innerHTML = `
+    <span>畫面 <b>${c.frame_size ? c.frame_size.join("×") : "—"}</b></span>
+    <span>範圍 <b>${roiTxt}</b></span>
+    <span>基準 <b>${c.bank_frames} 張</b></span>
+    <span>範圍內最高分 <b>${c.detecting ? c.peak.toFixed(3) : "—"}</b> / 門檻 ${c.threshold}</span>
+    <span>停留 <b>${c.dwell} 秒</b>才告警</span>
+    <span>每次運算 <b>${c.detecting ? c.proc_ms + " ms" : "—"}</b></span>`;
+}
+
+function renderSettings() {
+  const c = cur(), box = $("#settings");
+  if (!box) return;
+  if (!settingsOpen) { box.innerHTML = ""; return; }
+  box.innerHTML = `<form class="settings" id="formSet">
+    <label class="wide">名稱<input name="name" value="${esc(c.name)}"></label>
+    <label class="wide">RTSP 網址（密碼已遮蔽；不改就保持原樣）<input name="url" value="${esc(c.url)}"></label>
+    <label>異常門檻<input name="threshold" type="number" step="any" min="0.05" max="1" value="${c.threshold}"><span class="hint">越低越敏感、誤報越多</span></label>
+    <label>停留秒數<input name="dwell" type="number" step="any" min="0" value="${c.dwell}"><span class="hint">同位置持續異常多久才告警</span></label>
+    <label>運算間隔（秒）<input name="interval" type="number" step="any" min="0.2" value="${c.interval}"><span class="hint">雜物是靜止的，1–5 秒都可以</span></label>
+    <label>最小區塊（格）<input name="min_patches" type="number" min="1" value="${c.min_patches}"><span class="hint">小於此格數的當雜訊</span></label>
+    <label>運算寬度<select name="width">${[672, 952, 1288, 1652].map(w => `<option ${w == c.width ? "selected" : ""}>${w}</option>`).join("")}</select><span class="hint">越大越能抓小東西；改了要重建基準</span></label>
+    <label>基準上限（張）<input name="bank_max" type="number" min="5" max="200" value="${c.bank_max}"></label>
+    <label class="check"><input name="movers" type="checkbox" ${c.movers ? "checked" : ""}>排除人車</label>
+    <div style="display:flex;gap:6px;align-items:end;justify-content:flex-end"><button type="button" onclick="settingsOpen=false;renderSettings()">關閉</button><button class="primary">儲存</button></div>
+  </form>`;
+  $("#formSet").onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target), body = Object.fromEntries(f);
+    body.movers = f.has("movers");
+    for (const k of ["threshold", "dwell", "interval", "min_patches", "width", "bank_max"]) body[k] = Number(body[k]);
+    await patch(body); settingsOpen = false; renderSettings();
+  };
+}
+
+let imgBusy = false;
+function refreshImg() {
+  const c = cur(), img = $("#live");
+  if (!c || !img || editing || imgBusy || !c.connected) return;
+  imgBusy = true;
+  img.src = `/api/cameras/${c.id}/frame.jpg?overlay=${showOverlay ? 1 : 0}&t=${Date.now()}`;
+}
+
+async function patch(body) {
+  try { await api(`/api/cameras/${sel}`, { method: "PATCH", body }); await poll(); }
+  catch (e) { alert("儲存失敗：" + e.message); }
+}
+
+async function baseline(mode) {
+  const c = cur();
+  const msg = mode === "reset"
+    ? "重建基準會丟掉舊的基準，用接下來約 20 秒的畫面當「正常」。\n請確認範圍內現在沒有雜物。繼續？"
+    : "把目前畫面加進基準（約 3 秒）。畫面上現在有的東西之後都會被當成正常。繼續？";
+  if (!confirm(msg)) return;
+  try { await api(`/api/cameras/${c.id}/baseline`, { method: "POST", body: { mode } }); await poll(); }
+  catch (e) { alert(e.message); }
+}
+
+async function delCam() {
+  const c = cur();
+  if (!confirm(`刪除「${c.name}」？基準與範圍設定會一起移除（檔案留在 data 資料夾）。`)) return;
+  await api(`/api/cameras/${c.id}`, { method: "DELETE" });
+  sel = null; await poll(); renderMain(true);
+}
+
+// ----- 範圍編輯 -----
+async function startRoi() {
+  const c = cur();
+  const img = new Image();
+  img.src = `/api/cameras/${c.id}/frame.jpg?overlay=0&t=${Date.now()}`;
+  try { await img.decode(); } catch { alert("拿不到畫面"); return; }
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  editing = { img, canvas, pts: (c.roi || []).map(p => [...p]) };
+  $("#stage").replaceChildren(canvas);
+  $("#roiBar").hidden = false;
+  const toImg = e => { const r = canvas.getBoundingClientRect(); return [Math.round((e.clientX - r.left) * canvas.width / r.width), Math.round((e.clientY - r.top) * canvas.height / r.height)]; };
+  canvas.onclick = e => { editing.pts.push(toImg(e)); drawRoi(); };
+  canvas.oncontextmenu = e => { e.preventDefault(); editing.pts.pop(); drawRoi(); };
+  drawRoi();
+}
+
+function drawRoi() {
+  const { img, canvas, pts } = editing, g = canvas.getContext("2d"), lw = Math.max(2, canvas.width / 500);
+  g.drawImage(img, 0, 0);
+  if (pts.length) {
+    g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+    if (pts.length > 2) { g.closePath(); g.fillStyle = "rgba(255,212,0,.18)"; g.fill(); }
+    g.strokeStyle = "#ffd400"; g.lineWidth = lw; g.stroke();
+    g.fillStyle = "#ffd400"; pts.forEach(([x, y]) => { g.beginPath(); g.arc(x, y, lw * 2.2, 0, 7); g.fill(); });
+  }
+}
+
+async function saveRoi() {
+  const pts = editing.pts;
+  if (pts.length && pts.length < 3) { alert("至少要 3 個點（或按清除改成整個畫面）"); return; }
+  try {
+    const st = await api(`/api/cameras/${sel}/roi`, { method: "PUT", body: { polygon: pts } });
+    stopRoi();
+    if (st.bank_frames && confirm("範圍已儲存。要不要順便重建基準？\n（不重建也能用；但如果新範圍內在建基準時有人經過，重建會比較準）")) baseline("reset");
+  } catch (e) { alert(e.message); }
+}
+
+function stopRoi() { editing = null; renderMain(true); poll(); }
+
+// ----- 告警 -----
+async function loadEvents() {
+  const only = $("#evOnlySel").checked && sel;
+  let evs = [];
+  try { evs = await api(`/api/events?limit=100${only ? "&camera=" + sel : ""}`); } catch { return; }
+  const now = Date.now() / 1000;
+  $("#evList").innerHTML = evs.map(e => {
+    const active = e.status === "active";
+    const lasted = (e.end || now) - e.start;
+    return `<div class="ev" data-id="${e.id}" data-cap="${esc(e.camera_name)}｜${fmt(e.alert)}">
+      <img loading="lazy" src="/api/events/${e.id}.jpg" alt="">
+      <div><div><b>${esc(e.camera_name)}</b> <span class="badge ${active ? "bad" : ""}">${active ? "仍在" : "已移走"}</span></div>
+      <div class="t">告警 ${fmt(e.alert)}</div>
+      <div class="t">${active ? "已停留" : "停留了"} ${dur(lasted)}${e.end_reason && !active && e.end_reason !== "物體已移走" ? `（${esc(e.end_reason)}）` : ""}</div></div></div>`;
+  }).join("") || `<div class="muted" style="padding:12px">目前沒有告警。</div>`;
+  document.querySelectorAll(".ev").forEach(el => el.onclick = () => {
+    $("#viewImg").src = `/api/events/${el.dataset.id}.jpg`; $("#viewCap").textContent = el.dataset.cap; dlgView.showModal();
+  });
+}
+$("#evOnlySel").onchange = loadEvents;
+
+// ----- 新增 -----
+$("#btnAdd").onclick = () => { $("#formAdd").reset(); dlgAdd.showModal(); };
+$("#formAdd").onsubmit = async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(e.target));
+  try { const c = await api("/api/cameras", { method: "POST", body }); dlgAdd.close(); await poll(); select(c.id); }
+  catch (err) { alert(err.message); }
+};
+
+async function poll() {
+  try { cams = await api("/api/cameras"); } catch { return; }
+  if (!cur() && cams.length && !editing) { sel = cams[0].id; renderMain(true); }
+  renderList();
+  if (!editing) renderMain();
+}
+
+api("/api/info").then(i => { $("#ver").textContent = "v" + i.version; }).catch(() => {});
+poll().then(() => { renderMain(true); loadEvents(); });
+setInterval(poll, 1000);
+setInterval(refreshImg, 500);
+setInterval(loadEvents, 3000);
+</script>
+</body>
+</html>
